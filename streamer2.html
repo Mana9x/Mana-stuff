@@ -33,15 +33,16 @@ body {
 
 #chat-container {
     padding: 0;
-    max-width: 580px;
+    max-width: 780px;
     margin: auto;
     height: 100vh;
-    overflow-y: auto;
-    overflow-x: hidden;
+    position: relative;
+    overflow: hidden;
     scrollbar-width: none;
     -ms-overflow-style: none;
     display: flex;
     flex-direction: column;
+    justify-content: flex-end;
     gap: 12px;
 }
 
@@ -52,7 +53,7 @@ body {
 .message {
     background: rgba(15, 8, 35, 0.35);
     padding: 12px 16px;
-    margin-bottom: 12px;
+    margin-bottom: 0;
     border-radius: 18px;
     border: 2px solid rgba(160, 80, 255, 0.9);
     box-shadow:
@@ -70,7 +71,7 @@ body {
     word-wrap: break-word;
     max-width: 100%;
     flex-shrink: 0;
-    transition: opacity 0.8s ease;
+    transition: opacity 0.8s ease, translate 0.45s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .message.fading-out {
@@ -78,10 +79,6 @@ body {
     transform: translateY(8px) !important;
     animation: none !important;
     transition: opacity 0.5s ease, transform 0.5s ease !important;
-}
-
-.message:first-child {
-    margin-bottom: 0;
 }
 
 /* Shine sweep inside card — safe because overflow: hidden clips it */
@@ -124,7 +121,7 @@ body {
         transform: translateY(8px);
     }
     100% {
-        opacity: 1;
+        opacity: var(--fade, 1);
         transform: translateY(0);
     }
 }
@@ -155,7 +152,7 @@ body {
 }
 
 .text {
-    font-size: 32px;
+    font-size: 28px;
     font-weight: 700;
     line-height: 1.5;
     margin: 10px 0;
@@ -196,6 +193,8 @@ body {
 
 .large-image {
     max-width: 100%;
+    max-height: 160px;
+    object-fit: contain;
     height: auto;
     margin-top: 10px;
     border-radius: 12px;
@@ -273,8 +272,14 @@ body {
 	var featuredMode = false;
 
 	// ── Settings ──────────────────────────────────────────
-	var MAX_MESSAGES = 2;           // Max messages visible at once
-	var MESSAGE_LIFETIME = 12000;   // Each message disappears after 12 seconds
+	var MAX_MESSAGES = 10;          // Upper limit only; the box height decides how many are visible
+	var BASE_LIFETIME = 12000;      // Minimum time a message stays (ms)
+	var EXTRA_PER_CHAR = 50;        // Extra time per character so long messages can be read (ms)
+	var MAX_LIFETIME = 25000;       // Longest any message will stay (ms)
+	var BASE_FONT = 28;             // Must match .text font-size in the CSS
+	var MIN_FONT = 18;              // A single huge message shrinks to this size at most
+	var GAP = 12;                   // Must match #chat-container gap in the CSS
+	var FADE_ZONE = 160;            // Height (px) at the top of the box where older messages fade out
 	// ──────────────────────────────────────────────────────
 
 	const chatContainer = document.getElementById('chat-container');
@@ -287,6 +292,47 @@ body {
 				messageDiv.parentNode.removeChild(messageDiv);
 			}
 		}, 600);
+	}
+
+	// Total height of all messages currently in the container
+	function totalHeight() {
+		var total = -GAP;
+		for (const child of chatContainer.children) {
+			total += child.offsetHeight + GAP;
+		}
+		return total;
+	}
+
+	// If a single message is taller than the whole box, shrink its text until it fits
+	function fitMessage(messageDiv) {
+		const textEl = messageDiv.querySelector('.text');
+		if (!textEl) return;
+		var size = parseInt(textEl.style.fontSize) || BASE_FONT;
+		while (messageDiv.offsetHeight > chatContainer.clientHeight && size > MIN_FONT) {
+			size -= 2;
+			textEl.style.fontSize = size + 'px';
+		}
+	}
+
+	// Remove the oldest messages only once they have scrolled completely out of view
+	function trimOffscreen() {
+		while (chatContainer.children.length > 1) {
+			const first = chatContainer.firstChild;
+			if (totalHeight() - (first.offsetHeight + GAP) >= chatContainer.clientHeight) {
+				chatContainer.removeChild(first);
+			} else {
+				break;
+			}
+		}
+	}
+
+	// Older messages fade out as they approach the top edge
+	function updateFades() {
+		for (const child of chatContainer.children) {
+			const pos = child.offsetTop + child.offsetHeight; // bottom edge, measured from top of the box
+			const fade = Math.max(0, Math.min(1, pos / FADE_ZONE));
+			child.style.setProperty('--fade', fade.toFixed(2));
+		}
 	}
 
 	function addMessageToOverlay(data) {
@@ -327,15 +373,44 @@ body {
 			${data.contentimg ? `<img src="${data.contentimg}" alt="Large Content" class="large-image" onerror="this.style.display='none';">` : ''}
 		`;
 		
-		chatContainer.prepend(messageDiv);
-		chatContainer.scrollTop = 0;
+		const existing = Array.from(chatContainer.children);
+		chatContainer.appendChild(messageDiv);
 		
+		// Hard upper limit on count
 		while (chatContainer.children.length > MAX_MESSAGES) {
-			chatContainer.removeChild(chatContainer.lastChild);
+			chatContainer.removeChild(chatContainer.firstChild);
 		}
 		
-		// Each message manages its own lifetime independently
-		setTimeout(() => removeMessage(messageDiv), MESSAGE_LIFETIME);
+		fitMessage(messageDiv);
+		trimOffscreen();
+		updateFades();
+		
+		// Slide the older messages up smoothly instead of jumping
+		const shift = messageDiv.offsetHeight + GAP;
+		existing.forEach(el => {
+			if (!el.parentNode) return;
+			el.style.transition = 'none';
+			el.style.translate = '0 ' + shift + 'px';
+		});
+		void chatContainer.offsetHeight; // force layout so the starting position is applied
+		existing.forEach(el => {
+			if (!el.parentNode) return;
+			el.style.transition = '';
+			el.style.translate = '0 0';
+		});
+		
+		// Re-check shortly after, once avatars, badges and images have loaded
+		setTimeout(() => {
+			if (!messageDiv.parentNode) return;
+			fitMessage(messageDiv);
+			trimOffscreen();
+			updateFades();
+		}, 300);
+		
+		// Longer messages stay up longer so they can be read
+		var plainText = (data.chatmessage || '').replace(/<[^>]*>/g, '');
+		var lifetime = Math.min(MAX_LIFETIME, BASE_LIFETIME + plainText.length * EXTRA_PER_CHAR);
+		setTimeout(() => removeMessage(messageDiv), lifetime);
 	}
 	var iframe = document.createElement("iframe");
 	if (featuredMode){
