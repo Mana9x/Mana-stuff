@@ -299,6 +299,20 @@ body {
     z-index: 2;
 }
 
+
+/* Messages with no profile picture get the hat on the name pill instead */
+.xmas .no-avatar .name-bg { position: relative; }
+.xmas .no-avatar .name-bg::after {
+    content: '';
+    position: absolute;
+    top: -13px; left: -6px;
+    width: 32px; height: 29px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 36'%3E%3Cpath d='M6 26C8 8 22 2 34 14C37 18 37 23 36 26Z' fill='%23e63e45' stroke='%23fff' stroke-width='1.5'/%3E%3Crect x='2' y='24' width='36' height='9' rx='4.5' fill='%23fff'/%3E%3Ccircle cx='35' cy='13' r='5' fill='%23fff'/%3E%3C/svg%3E") center / contain no-repeat;
+    transform: rotate(-16deg);
+    pointer-events: none;
+    z-index: 2;
+}
+
 </style>
 </head>
 <body>
@@ -376,6 +390,7 @@ body {
 		
 		const messageDiv = document.createElement('div');
 		messageDiv.classList.add('message');
+		if (!data.chatimg) messageDiv.classList.add('no-avatar');
 		if (data.mid){messageDiv.id = data.mid;}
 		data.sourceicon = "https://socialstream.ninja/sources/images/"+data.type+".png";
 		console.log(data.chatbadges);
