@@ -1,0 +1,601 @@
+<!--
+Development Notes:
+- It's important that the IFRAME logic stay intact, as it is how we receieve messages
+- This code is in vanilla Javascript designed for web browsers without compiling
+- Details of the incoming message structure can be found here: https://github.com/steveseguin/social_stream/blob/main/README.md#message-structure
+
+SLIM VERSION (Build 1, Dec 2026): made for a 400 x 440 OBS browser source under the camera.
+All sizes live in the DESIGN SETTINGS block just below. The script reads them from there,
+so nothing has to be changed in two places any more.
+URL options:  ?xmas  holiday look      ?test  fake messages (no live chat)      ?bg  grey test background
+              ?session=ID  Social Stream Ninja session
+!-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rainbow Chat Overlay (slim)</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+
+/* ═══════════════ DESIGN SETTINGS (designer: change sizes and colors here) ═══════════════ */
+:root {
+    /* sizes (px) */
+    --font-text: 24px;          /* message text */
+    --font-text-min: 16px;      /* a single huge message shrinks to this at most */
+    --font-name: 20px;          /* chatter name */
+    --font-extra: 18px;         /* membership / donation lines */
+    --avatar: 40px;             /* profile picture */
+    --icon: 22px;               /* platform icon */
+    --badge: 22px;              /* chat badges */
+    --gap: 8px;                 /* space between messages */
+    --pad-y: 8px;               /* message card padding, top and bottom */
+    --pad-x: 12px;              /* message card padding, left and right */
+    --radius: 16px;             /* card corner radius */
+    --border: 2px;              /* card border width */
+    --blur: 14px;               /* background blur */
+    /* colors */
+    --card-bg: rgba(15, 8, 35, 0.35);
+    --card-border: rgba(160, 80, 255, 0.9);
+    --text-color: #fff;
+    --donation-color: #fde68a;
+    --membership-color: #ffd700;
+    /* timing (ms) */
+    --lifetime-base: 18000;     /* minimum time a message stays */
+    --lifetime-per-char: 70;    /* extra time per character */
+    --lifetime-max: 40000;      /* longest any message stays */
+    --max-messages: 10;         /* upper limit; the box height decides how many are visible */
+}
+/* ═══════════════════════════════════════════════════════════════════════════════════ */
+
+html {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+}
+
+body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background-color: #0000;
+    overflow: hidden;
+    font-family: 'Outfit', sans-serif;
+}
+body.test { background: linear-gradient(135deg, #2a3a5a, #3a4a3a 55%, #5a3a2a); }
+
+#chat-container {
+    padding: 0;
+    max-width: none;
+    width: 100%;
+    margin: 0;
+    height: 100vh;
+    position: relative;
+    overflow: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: var(--gap);
+}
+
+#chat-container::-webkit-scrollbar {
+    display: none;
+}
+
+.message {
+    background: var(--card-bg);
+    padding: var(--pad-y) var(--pad-x);
+    margin-bottom: 0;
+    border-radius: var(--radius);
+    border: var(--border) solid var(--card-border);
+    box-shadow:
+        inset 0 0 12px rgba(180, 80, 255, 0.4),
+        inset 0 0 35px rgba(120, 60, 200, 0.2),
+        inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    color: var(--text-color);
+    opacity: 0;
+    transform: translateY(-20px);
+    animation: slideFadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards, border-cycle 6s linear infinite;
+    position: relative;
+    overflow: hidden;
+    backdrop-filter: blur(var(--blur)) saturate(160%);
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(160%);
+    word-wrap: break-word;
+    max-width: 100%;
+    box-sizing: border-box;
+    flex-shrink: 0;
+    transition: opacity 0.8s ease, translate 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.message.fading-out {
+    opacity: 0 !important;
+    transform: translateY(8px) !important;
+    animation: none !important;
+    transition: opacity 0.5s ease, transform 0.5s ease !important;
+}
+
+/* Shine sweep inside card — safe because overflow: hidden clips it */
+.message::before {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -50%;
+    width: 200%;
+    height: 200%;
+    background: linear-gradient(
+        45deg,
+        transparent 0%,
+        rgba(200, 80, 255, 0.28) 25%,
+        transparent 50%,
+        rgba(120, 80, 255, 0.28) 75%,
+        transparent 100%
+    );
+    animation: rainbow-shine 4s linear infinite;
+    pointer-events: none;
+}
+
+@keyframes border-cycle {
+    0%   { border-color: rgba(140, 60, 255, 1.0);  box-shadow: inset 0 0 20px rgba(140, 60, 255, 0.7),  inset 0 0 50px rgba(120, 40, 220, 0.35), inset 0 1px 0 rgba(255,255,255,0.15); }
+    25%  { border-color: rgba(180, 80, 255, 1.0);  box-shadow: inset 0 0 20px rgba(180, 80, 255, 0.7),  inset 0 0 50px rgba(160, 60, 240, 0.35), inset 0 1px 0 rgba(255,255,255,0.15); }
+    50%  { border-color: rgba(150, 100, 255, 1.0); box-shadow: inset 0 0 20px rgba(150, 100, 255, 0.7), inset 0 0 50px rgba(120, 80, 240, 0.35), inset 0 1px 0 rgba(255,255,255,0.15); }
+    75%  { border-color: rgba(220, 80, 220, 1.0);  box-shadow: inset 0 0 20px rgba(220, 80, 220, 0.7),  inset 0 0 50px rgba(190, 50, 190, 0.35), inset 0 1px 0 rgba(255,255,255,0.15); }
+    100% { border-color: rgba(140, 60, 255, 1.0);  box-shadow: inset 0 0 20px rgba(140, 60, 255, 0.7),  inset 0 0 50px rgba(120, 40, 220, 0.35), inset 0 1px 0 rgba(255,255,255,0.15); }
+}
+
+@keyframes rainbow-shine {
+    0%   { transform: rotate(0deg) scale(1); }
+    50%  { transform: rotate(180deg) scale(1.1); }
+    100% { transform: rotate(360deg) scale(1); }
+}
+
+@keyframes slideFadeIn {
+    0% {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    100% {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Top row: avatar + name pill + platform icon + badges, kept on one line */
+.head {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-width: 0;
+}
+
+.name {
+    color: #fff;
+    font-size: var(--font-name);
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    text-shadow:
+        0 0 10px rgba(255, 255, 255, 0.6),
+        0 0 20px rgba(255, 255, 255, 0.3);
+}
+
+.name-bg {
+    background: linear-gradient(90deg, #5b21b6, #7c3aed, #6d28d9, #7c3aed, #5b21b6);
+    padding: 3px 10px;
+    border-radius: 10px;
+    display: inline-block;
+    vertical-align: middle;
+    min-width: 0;
+    flex: 0 1 auto;
+    animation: bg-shimmer 12s linear infinite;
+    background-size: 500% 100%;
+    box-shadow: 0 2px 12px rgba(109, 40, 217, 0.5);
+}
+
+@keyframes bg-shimmer {
+    0%   { background-position: 0% 50%; }
+    100% { background-position: 500% 50%; }
+}
+
+.text {
+    font-size: var(--font-text);
+    font-weight: 700;
+    line-height: 1.3;
+    margin: 4px 0 2px;
+    text-shadow:
+        1px 1px 2px rgba(0, 0, 0, 0.8),
+        0 0 8px rgba(255, 255, 255, 0.2);
+    overflow-wrap: break-word;
+}
+
+.text img {
+    max-width: 80px;
+    max-height: 26px;
+    vertical-align: bottom;
+    border-radius: 4px;
+}
+
+.donation {
+    color: var(--donation-color);
+    font-size: var(--font-extra);
+    font-weight: 700;
+    text-shadow:
+        0 0 10px rgba(253, 230, 138, 0.5),
+        0 0 20px rgba(253, 230, 138, 0.3);
+    padding: 3px 8px;
+    border-radius: 8px;
+    background: rgba(253, 230, 138, 0.1);
+}
+
+.membership-status {
+    color: var(--membership-color);
+    font-weight: 700;
+    font-size: var(--font-extra);
+    margin-bottom: 4px;
+    text-shadow:
+        0 0 8px rgba(255, 215, 0, 0.6),
+        0 0 16px rgba(255, 215, 0, 0.4);
+}
+
+.large-image {
+    max-width: 100%;
+    max-height: 110px;
+    object-fit: contain;
+    height: auto;
+    margin-top: 6px;
+    border-radius: 10px;
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    box-shadow: 0 4px 15px rgba(0, 0, 0, 0.2);
+}
+
+.avatar-wrapper {
+    width: var(--avatar);
+    height: var(--avatar);
+    flex: 0 0 auto;
+    border-radius: 50%;
+    display: inline-block;
+    position: relative;
+    overflow: hidden;
+    background: linear-gradient(45deg, #ff6fd8, #a78bfa, #60a5fa, #34d399, #fbbf24, #ff6fd8);
+    padding: 2px;
+    box-sizing: border-box;
+    vertical-align: middle;
+    animation: border-rainbow 6s linear infinite;
+    background-size: 500% 500%;
+    box-shadow: 0 2px 12px rgba(150, 90, 255, 0.3);
+}
+
+@keyframes border-rainbow {
+    0%   { background-position: 0% 0%; }
+    50%  { background-position: 100% 100%; }
+    100% { background-position: 0% 0%; }
+}
+
+.avatar {
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background-size: cover;
+    background-position: center;
+    position: relative;
+    border: 2px solid rgba(255, 255, 255, 0.2);
+    box-sizing: border-box;
+}
+
+.source-icon {
+    width: var(--icon);
+    height: var(--icon);
+    flex: 0 0 auto;
+    vertical-align: middle;
+    position: relative;
+    filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.6));
+    margin: 0 2px;
+}
+
+.badge {
+    display: inline-block;
+    flex: 0 0 auto;
+    height: var(--badge);
+    margin-left: 2px;
+    vertical-align: middle;
+    filter: drop-shadow(0 0 3px rgba(255, 255, 255, 0.4));
+    transition: filter 0.3s ease;
+}
+
+.badge:hover {
+    filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.6));
+}
+
+
+/* ── Frosty holiday theme: add ?xmas to the overlay URL ── */
+@keyframes border-cycle-xmas {
+    0%, 100% { border-color: rgba(150, 210, 255, 1); box-shadow: inset 0 0 20px rgba(150, 210, 255, 0.55), inset 0 0 50px rgba(120, 160, 255, 0.3), inset 0 1px 0 rgba(255,255,255,0.2); }
+    33%      { border-color: rgba(200, 190, 255, 1); box-shadow: inset 0 0 20px rgba(200, 190, 255, 0.6),  inset 0 0 50px rgba(150, 120, 255, 0.3), inset 0 1px 0 rgba(255,255,255,0.2); }
+    66%      { border-color: rgba(235, 245, 255, 1); box-shadow: inset 0 0 20px rgba(235, 245, 255, 0.5),  inset 0 0 50px rgba(150, 200, 255, 0.3), inset 0 1px 0 rgba(255,255,255,0.2); }
+}
+.xmas .message {
+    padding-top: calc(var(--pad-y) + 6px);
+    animation: slideFadeIn 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards, border-cycle-xmas 6s linear infinite;
+}
+.xmas .message::before {
+    background: linear-gradient(45deg, transparent 0%, rgba(150, 210, 255, 0.25) 25%, transparent 50%, rgba(220, 200, 255, 0.25) 75%, transparent 100%);
+}
+.xmas .message::after {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 9px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='12' viewBox='0 0 48 12'%3E%3Cpath d='M0 0H48V3H45L42.5 10L40 3H30L27.5 8L25 3H14L11.5 11L9 3H0Z' fill='%23eaf6ff' fill-opacity='.9'/%3E%3C/svg%3E") repeat-x top left;
+    background-size: 36px 9px;
+    pointer-events: none;
+}
+.xmas .name-bg {
+    background-image: linear-gradient(90deg, #4c1d95, #6d5be8, #4fa8e8, #6d5be8, #4c1d95);
+    box-shadow: 0 2px 12px rgba(120, 190, 255, 0.5);
+}
+.xmas .avatar-wrapper {
+    background-image: linear-gradient(45deg, #bfe8ff, #a78bfa, #ffffff, #7dd3fc, #fde68a, #bfe8ff);
+    box-shadow: 0 2px 12px rgba(150, 210, 255, 0.4);
+    overflow: visible;
+}
+.xmas .avatar-wrapper::after {
+    content: '';
+    position: absolute;
+    top: -10px; left: -5px;
+    width: 26px; height: 23px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 36'%3E%3Cpath d='M6 26C8 8 22 2 34 14C37 18 37 23 36 26Z' fill='%23e63e45' stroke='%23fff' stroke-width='1.5'/%3E%3Crect x='2' y='24' width='36' height='9' rx='4.5' fill='%23fff'/%3E%3Ccircle cx='35' cy='13' r='5' fill='%23fff'/%3E%3C/svg%3E") center / contain no-repeat;
+    transform: rotate(-16deg);
+    pointer-events: none;
+    z-index: 2;
+}
+
+
+/* Messages with no profile picture get the hat on the name pill instead */
+.xmas .no-avatar .name-bg { position: relative; margin-left: 10px; }
+.xmas .no-avatar .name-bg::after {
+    content: '';
+    position: absolute;
+    top: -13px; left: -14px;
+    width: 26px; height: 23px;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 36'%3E%3Cpath d='M6 26C8 8 22 2 34 14C37 18 37 23 36 26Z' fill='%23e63e45' stroke='%23fff' stroke-width='1.5'/%3E%3Crect x='2' y='24' width='36' height='9' rx='4.5' fill='%23fff'/%3E%3Ccircle cx='35' cy='13' r='5' fill='%23fff'/%3E%3C/svg%3E") center / contain no-repeat;
+    transform: rotate(-16deg);
+    pointer-events: none;
+    z-index: 2;
+}
+
+</style>
+</head>
+<body>
+<div id="chat-container"></div>
+<script>
+
+	var urlParams = new URLSearchParams(window.location.search);
+	if (urlParams.has("xmas")) { document.body.classList.add("xmas"); } // frosty holiday theme
+	if (urlParams.has("bg") || urlParams.has("test")) { document.body.classList.add("test"); }
+	var roomID = "iWWnKL28tQ";
+
+	if (urlParams.has("session")){
+		roomID = urlParams.get("session");
+	}
+	var password = "false";
+	var featuredMode = false;
+
+	// ── Settings: read from the DESIGN SETTINGS block in the CSS above, so they can never get out of step ──
+	const cssNum = (name, fallback) => {
+		var v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name));
+		return isNaN(v) ? fallback : v;
+	};
+	var MAX_MESSAGES = cssNum('--max-messages', 10);
+	var BASE_LIFETIME = cssNum('--lifetime-base', 18000);
+	var EXTRA_PER_CHAR = cssNum('--lifetime-per-char', 70);
+	var MAX_LIFETIME = cssNum('--lifetime-max', 40000);
+	var BASE_FONT = cssNum('--font-text', 24);
+	var MIN_FONT = cssNum('--font-text-min', 16);
+	var GAP = cssNum('--gap', 8);
+	// ──────────────────────────────────────────────────────
+
+	const chatContainer = document.getElementById('chat-container');
+
+	function removeMessage(messageDiv) {
+		if (!messageDiv.parentNode) return; // Already removed
+		messageDiv.classList.add('fading-out');
+		setTimeout(() => {
+			if (messageDiv.parentNode) {
+				messageDiv.parentNode.removeChild(messageDiv);
+			}
+		}, 600);
+	}
+
+	// Total height of all messages currently in the container
+	function totalHeight() {
+		var total = -GAP;
+		for (const child of chatContainer.children) {
+			total += child.offsetHeight + GAP;
+		}
+		return total;
+	}
+
+	// If a single message is taller than the whole box, shrink its text until it fits
+	function fitMessage(messageDiv) {
+		const textEl = messageDiv.querySelector('.text');
+		if (!textEl) return;
+		var size = parseInt(textEl.style.fontSize) || BASE_FONT;
+		while (messageDiv.offsetHeight > chatContainer.clientHeight && size > MIN_FONT) {
+			size -= 2;
+			textEl.style.fontSize = size + 'px';
+		}
+	}
+
+	// A card pushed past the top edge fades out right away, so you never get a
+	// half-cut card with its name missing. The newest message is never touched.
+	function trimOffscreen() {
+		const kids = Array.from(chatContainer.children);
+		for (let i = 0; i < kids.length - 1; i++) {
+			const el = kids[i];
+			if (el.classList.contains('fading-out')) continue;
+			if (el.offsetTop < 0) removeMessage(el);
+		}
+	}
+
+	function addMessageToOverlay(data) {
+
+		if (!(data.chatmessage || data.donation || data.hasDonation) && !data.chatname){
+			return;
+		}
+
+		const messageDiv = document.createElement('div');
+		messageDiv.classList.add('message');
+		if (!data.chatimg) messageDiv.classList.add('no-avatar');
+		if (data.mid){messageDiv.id = data.mid;}
+		data.sourceicon = "https://socialstream.ninja/sources/images/"+data.type+".png";
+
+		var chatbadges = "";
+		if (data.chatbadges) {
+			data.chatbadges.forEach(badge => {
+				if (typeof badge === "object") {
+					if (badge.type === "img" && badge.src) {
+						chatbadges += `<img class='badge' src='${badge.src}' />`;
+					} else if (badge.type === "svg" && badge.html) {
+						chatbadges += `<span class='badge svg'>${badge.html}</span>`;
+					}
+				} else {
+					chatbadges += `<img class='badge' src='${badge}' />`;
+				}
+			});
+		}
+
+		messageDiv.innerHTML = `
+			<div class="head">
+				${data.chatimg ? `<div class="avatar-wrapper"><div class="avatar" style="background-image: url('${data.chatimg}');"></div></div>` : ''}
+				${data.chatname ? `<div class="name-bg"><div class="name" ${data.nameColor ? `style="text-shadow: 0 0 3px ${data.nameColor}"` : ''}>${data.chatname}</div></div>` : ''}
+				${data.sourceicon ? `<img src="${data.sourceicon}" alt="Channel Source" class="source-icon">` : ''}
+				${chatbadges}
+			</div>
+			${data.membership ? `<div class="membership-status">${data.membership}</div>` : ''}
+			<div class="text" ${data.event ? 'style="font-style: italic;"' : ''}>${data.chatmessage ? data.chatmessage : ''}</div>
+			${data.hasDonation ? `<div class="donation">${data.hasDonation}</div>` : ''}
+			${data.contentimg ? `<img src="${data.contentimg}" alt="Large Content" class="large-image" onerror="this.style.display='none';">` : ''}
+		`;
+
+		const existing = Array.from(chatContainer.children);
+		chatContainer.appendChild(messageDiv);
+
+		// Hard upper limit on count
+		while (chatContainer.children.length > MAX_MESSAGES) {
+			chatContainer.removeChild(chatContainer.firstChild);
+		}
+
+		fitMessage(messageDiv);
+		trimOffscreen();
+
+		// Slide the older messages up smoothly instead of jumping
+		const shift = messageDiv.offsetHeight + GAP;
+		existing.forEach(el => {
+			if (!el.parentNode) return;
+			el.style.transition = 'none';
+			el.style.translate = '0 ' + shift + 'px';
+		});
+		void chatContainer.offsetHeight; // force layout so the starting position is applied
+		existing.forEach(el => {
+			if (!el.parentNode) return;
+			el.style.transition = '';
+			el.style.translate = '0 0';
+		});
+
+		// Re-check shortly after, once avatars, badges and images have loaded
+		setTimeout(() => {
+			if (!messageDiv.parentNode) return;
+			fitMessage(messageDiv);
+			trimOffscreen();
+		}, 300);
+
+		// Longer messages stay up longer so they can be read
+		var plainText = (data.chatmessage || '').replace(/<[^>]*>/g, '');
+		var lifetime = Math.min(MAX_LIFETIME, BASE_LIFETIME + plainText.length * EXTRA_PER_CHAR);
+		setTimeout(() => removeMessage(messageDiv), lifetime);
+	}
+
+	// ── Test mode: ?test shows made-up messages (no live chat connection) ──
+	if (urlParams.has("test")) {
+		var AV = (a, b) => ("data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><rect width='60' height='60' fill='" + a + "'/><circle cx='30' cy='24' r='11' fill='" + b + "'/><rect x='12' y='38' width='36' height='30' rx='14' fill='" + b + "'/></svg>")).replace(/'/g, "%27");
+		var fake = [
+			{ type: "twitch",  chatname: "cheshirebrandon", chatimg: AV("#6d28d9", "#fde68a"), chatmessage: "lets goooo" },
+			{ type: "youtube", chatname: "WaddlyDerg", chatimg: AV("#0e7490", "#e0f2fe"), chatmessage: "That last fight was INSANE, the whole chat won!" },
+			{ type: "tiktok",  chatname: "tiny_viewer_77", chatmessage: "hi from tiktok" },
+			{ type: "twitch",  chatname: "AVeryLongViewerNameHere", chatimg: AV("#9d174d", "#fbcfe8"), chatmessage: "this is a much longer message to check that wrapping works and that the card grows taller without breaking the layout of the column" },
+			{ type: "twitch",  chatname: "gem_hoarder", chatimg: AV("#166534", "#bbf7d0"), chatmessage: "!fight" },
+			{ type: "youtube", chatname: "NightOwl", chatimg: AV("#1e3a8a", "#bfdbfe"), chatmessage: "GG", hasDonation: "$5.00" },
+			{ type: "tiktok",  chatname: "sparkle.queen", chatmessage: "love the stream 😍😍😍" }
+		];
+		var fi = 0;
+		addMessageToOverlay(fake[fi++ % fake.length]);
+		addMessageToOverlay(fake[fi++ % fake.length]);
+		setInterval(function(){ addMessageToOverlay(fake[fi++ % fake.length]); }, 3500);
+	} else {
+
+	var iframe = document.createElement("iframe");
+	if (featuredMode){
+		iframe.src = `https://vdo.socialstream.ninja/?ln&password=${password}&salt=vdo.ninja&label=overlay&exclude=${roomID}&scene&novideo&noaudio&cleanoutput&room=${roomID}`;
+	} else {
+		iframe.src = "https://vdo.socialstream.ninja/?ln&salt=vdo.ninja&password="+password+"&push&label=dock&vd=0&ad=0&novideo&noaudio&autostart&cleanoutput&room="+roomID;
+	}
+	iframe.style.cssText = "width: 0px; height: 0px; position: fixed; left: -100px; top: -100px;";
+	document.body.appendChild(iframe);
+	window.addEventListener("message", function (e) {
+		if (e.source != iframe.contentWindow) return;
+		if (e.data.dataReceived && e.data.dataReceived.overlayNinja) {
+			addMessageToOverlay(e.data.dataReceived.overlayNinja);
+		}
+	});
+
+	// The Websocket mode is an alternative to using p2p mode.
+	var conCon = 1;
+	var socketserver = false;
+	var serverURL = urlParams.has("localserver") ? "ws://127.0.0.1:3000" : "wss://io.socialstream.ninja";
+
+	function setupSocket(){
+		socketserver.onclose = function (){
+			setTimeout(function(){
+				conCon+=1;
+				socketserver = new WebSocket(serverURL);
+				setupSocket();
+			},100*conCon);
+		};
+		socketserver.onopen = function (){
+			conCon = 1;
+			socketserver.send(JSON.stringify({"join":roomID, "out":3, "in":4}));
+		};
+		socketserver.addEventListener('message', function (event) {
+			var resp = false
+			if (event.data){
+				var data = JSON.parse(event.data);
+				addMessageToOverlay(data);
+				if (data.get){
+					var ret = {};
+					ret.callback = {};
+					ret.callback.get = data.get
+					ret.callback.result = true;
+					socketserver.send(JSON.stringify(ret));
+				}
+			}
+		});
+	}
+
+	if (urlParams.has("server") || urlParams.has("server2")){
+		serverURL = urlParams.get("server") ||  urlParams.get("server2") || serverURL;
+		socketserver = new WebSocket(serverURL);
+		setupSocket();
+	}
+
+	} // end of live (non-test) mode
+</script>
+</body>
+</html>
